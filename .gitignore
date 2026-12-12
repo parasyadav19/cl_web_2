@@ -1,6 +1,7 @@
 .env
-.venv/
 __pycache__/
+venv/
 faces/
-.vscode/
-*.pyc
+face_db/
+*.pkl
+*.jpg
