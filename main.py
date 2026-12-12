@@ -16,8 +16,10 @@ app.add_middleware(
     allow_headers=["*"]
 )
 
-# Naya folder - sabki face photo yahi save hogi
-os.makedirs("faces", exist_ok=True)
+# FIX: Vercel pe faces/ read-only hai, isliye /tmp/faces use karenge
+# Local pe bhi /tmp chal jayega, Vercel pe bhi
+FACES_DIR = "/tmp/faces"
+os.makedirs(FACES_DIR, exist_ok=True)
 
 models.Base.metadata.create_all(bind=db.engine)
 
@@ -60,7 +62,7 @@ def register(data: dict, session: Session = Depends(get_db)):
         img_bytes = base64.b64decode(b64, validate=True)
         if len(img_bytes) > 5 * 1024 * 1024:  # 5MB se badi photo nahi
             raise HTTPException(400, "Face photo bahut badi hai")
-        face_path = f"faces/{roll_no}.jpg"
+        face_path = f"{FACES_DIR}/{roll_no}.jpg"
         open(face_path, "wb").write(img_bytes)
     except HTTPException:
         raise
