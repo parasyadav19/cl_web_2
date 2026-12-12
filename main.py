@@ -1,4 +1,4 @@
-import os, base64
+import os, base64, re
 from fastapi import FastAPI, Depends, HTTPException
 from fastapi.middleware.cors import CORSMiddleware
 from sqlalchemy.orm import Session
@@ -21,9 +21,33 @@ os.makedirs("faces", exist_ok=True)
 
 models.Base.metadata.create_all(bind=db.engine)
 
+def clean_roll_no(roll_no: str):
+    # Sirf A-Z, 0-9, _ , - allowed hai, ../ jaisa hack block
+    if not roll_no or not re.match(r"^[A-Za-z0-9_-]+$", str(roll_no)):
+        raise HTTPException(400, "Galat Roll No format")
+    return str(roll_no)
+
+def check_password_strength(password: str):
+    if not password:
+        raise HTTPException(400, "Password dena zaroori hai")
+    if len(password) < 6:
+        raise HTTPException(400, "Password kam se kam 6 character ka rakho")
+    return password
+
 @app.post("/auth/register")
 def register(data: dict, session: Session = Depends(get_db)):
-    existing = session.query(models.Student).filter_by(roll_no=data["roll_no"]).first()
+    roll_no = clean_roll_no(data.get("roll_no", ""))
+    name = data.get("name")
+    branch = data.get("branch")
+    year = data.get("year")
+
+    if not name or not branch or not year:
+        raise HTTPException(400, "Name, Branch, Year sab dena zaroori hai")
+
+    # Default password HATA DIYA - ab password compulsory hai
+    raw_pass = check_password_strength(data.get("password"))
+
+    existing = session.query(models.Student).filter_by(roll_no=roll_no).first()
     if existing:
         raise HTTPException(400, "Ye Roll No pehle se registered hai")
 
@@ -33,18 +57,21 @@ def register(data: dict, session: Session = Depends(get_db)):
         raise HTTPException(400, "Pehle Face Capture kar bhai! 📷")
     try:
         b64 = face_image.split(",")[1] if "," in face_image else face_image
-        img_bytes = base64.b64decode(b64)
-        face_path = f"faces/{data['roll_no']}.jpg"
+        img_bytes = base64.b64decode(b64, validate=True)
+        if len(img_bytes) > 5 * 1024 * 1024:  # 5MB se badi photo nahi
+            raise HTTPException(400, "Face photo bahut badi hai")
+        face_path = f"faces/{roll_no}.jpg"
         open(face_path, "wb").write(img_bytes)
-    except:
+    except HTTPException:
+        raise
+    except Exception:
         raise HTTPException(400, "Face image kharab hai, dobara capture kar")
 
-    raw_pass = data.get("password") or f"{data['roll_no']}@123"
     s = models.Student(
-        roll_no=data["roll_no"],
-        name=data["name"],
-        branch=data["branch"],
-        year=data["year"],
+        roll_no=roll_no,
+        name=name,
+        branch=branch,
+        year=year,
         password_hash=pwd.hash(raw_pass),
         face_path=face_path
     )
@@ -54,8 +81,12 @@ def register(data: dict, session: Session = Depends(get_db)):
 
 @app.post("/auth/login")
 def login(data: dict, session: Session = Depends(get_db)):
-    s = session.query(models.Student).filter_by(roll_no=data["roll_no"]).first()
-    if not s or not pwd.verify(data["password"], s.password_hash):
+    roll_no = data.get("roll_no")
+    password = data.get("password")
+    if not roll_no or not password:
+        raise HTTPException(401, "Galat Roll No / Password")
+    s = session.query(models.Student).filter_by(roll_no=roll_no).first()
+    if not s or not pwd.verify(password, s.password_hash):
         raise HTTPException(401, "Galat Roll No / Password")
     return {
         "access_token": "demo-token",
@@ -68,19 +99,24 @@ def login(data: dict, session: Session = Depends(get_db)):
 
 @app.post("/auth/change-password")
 def change_password(data: dict, session: Session = Depends(get_db)):
-    s = session.query(models.Student).filter_by(roll_no=data["roll_no"]).first()
+    roll_no = data.get("roll_no")
+    if not roll_no:
+        raise HTTPException(400, "Roll No dena zaroori hai")
+    s = session.query(models.Student).filter_by(roll_no=roll_no).first()
     if not s:
         raise HTTPException(404, "Student nahi mila")
-    if not pwd.verify(data["old_password"], s.password_hash):
+    if not data.get("old_password") or not pwd.verify(data["old_password"], s.password_hash):
         raise HTTPException(401, "Old Password Galat")
-    s.password_hash = pwd.hash(data["new_password"])
+    # Naya password bhi strong hona chahiye
+    new_pass = check_password_strength(data.get("new_password"))
+    s.password_hash = pwd.hash(new_pass)
     s.is_first_login = False
     session.commit()
     return {"msg": "Password Changed"}
 
 @app.get("/attendance")
 def get_attendance(roll_no: str, session: Session = Depends(get_db)):
-    s = session.query(models.Student).filter_by(roll_no=roll_no).first()
+    s = session.query(models.Student).filter_by(roll_no=clean_roll_no(roll_no)).first()
     if not s:
         raise HTTPException(404, "Student nahi mila")
     rec = session.query(models.Attendance).filter_by(student_id=s.id).all()
@@ -88,7 +124,7 @@ def get_attendance(roll_no: str, session: Session = Depends(get_db)):
 
 @app.get("/forms")
 def get_forms(roll_no: str, session: Session = Depends(get_db)):
-    s = session.query(models.Student).filter_by(roll_no=roll_no).first()
+    s = session.query(models.Student).filter_by(roll_no=clean_roll_no(roll_no)).first()
     if not s:
         raise HTTPException(404, "Student nahi mila")
     rec = session.query(models.Form).filter_by(student_id=s.id).all()
@@ -96,9 +132,12 @@ def get_forms(roll_no: str, session: Session = Depends(get_db)):
 
 @app.post("/forms")
 def apply_form(data: dict, session: Session = Depends(get_db)):
-    s = session.query(models.Student).filter_by(roll_no=data["roll_no"]).first()
+    roll_no = clean_roll_no(data.get("roll_no", ""))
+    s = session.query(models.Student).filter_by(roll_no=roll_no).first()
     if not s:
         raise HTTPException(404, "Student nahi mila")
+    if not data.get("form_type"):
+        raise HTTPException(400, "Form type dena zaroori hai")
     f = models.Form(student_id=s.id, form_type=data["form_type"])
     session.add(f)
     session.commit()

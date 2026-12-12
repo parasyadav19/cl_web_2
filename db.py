@@ -10,14 +10,23 @@ DATABASE_URL = os.getenv("DATABASE_URL") or os.getenv("POSTGRES_URL")
 if DATABASE_URL and DATABASE_URL.startswith("postgres://"):
     DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql://", 1)
 
+# sslmode fix - agar ? pehle se hai to & lagao, nahi to ? lagao
 if DATABASE_URL and "sslmode" not in DATABASE_URL:
-    DATABASE_URL += "?sslmode=require"
+    sep = "&" if "?" in DATABASE_URL else "?"
+    DATABASE_URL += f"{sep}sslmode=require"
 
 # Agar URL nahi mila to saaf error dega, crash nahi hoga
 if not DATABASE_URL:
     raise RuntimeError("DATABASE_URL nahi mila! Vercel Env me daal.")
 
-engine = create_engine(DATABASE_URL, pool_pre_ping=True)
+# Vercel serverless ke liye pool chhota rakha hai, nahi to Supabase connection full ho jayega
+engine = create_engine(
+    DATABASE_URL,
+    pool_pre_ping=True,
+    pool_size=5,
+    max_overflow=5,
+    pool_recycle=300
+)
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 Base = declarative_base()
 
