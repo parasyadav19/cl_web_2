@@ -1,7 +1,11 @@
 fastapi
 uvicorn
 sqlalchemy
-passlib[bcrypt]
+psycopg[binary]
 python-dotenv
-psycopg2-binary
+passlib[bcrypt]
+bcrypt
 python-multipart
+face-recognition
+Pillow
+python-jose[cryptography]
