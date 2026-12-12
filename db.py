@@ -1,4 +1,5 @@
 import os
+from urllib.parse import urlparse, urlunparse
 from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker, declarative_base
 from dotenv import load_dotenv
@@ -7,28 +8,28 @@ load_dotenv()
 
 DATABASE_URL = os.getenv("DATABASE_URL") or os.getenv("POSTGRES_URL")
 
-# FIX: psycopg3 ke liye driver saaf-saaf bata diya
-if DATABASE_URL and DATABASE_URL.startswith("postgres://"):
-    DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql+psycopg://", 1)
-elif DATABASE_URL and DATABASE_URL.startswith("postgresql://"):
-    DATABASE_URL = DATABASE_URL.replace("postgresql://", "postgresql+psycopg://", 1)
-
-# sslmode fix - agar ? pehle se hai to & lagao, nahi to ? lagao
-if DATABASE_URL and "sslmode" not in DATABASE_URL:
-    sep = "&" if "?" in DATABASE_URL else "?"
-    DATABASE_URL += f"{sep}sslmode=require"
-
-# Agar URL nahi mila to saaf error dega, crash nahi hoga
 if not DATABASE_URL:
     raise RuntimeError("DATABASE_URL nahi mila! Vercel Env me daal.")
 
-# Vercel serverless ke liye pool chhota rakha hai, nahi to Supabase connection full ho jayega
+# FIX 1: Driver saaf-saaf bata diya
+if DATABASE_URL.startswith("postgres://"):
+    DATABASE_URL = DATABASE_URL.replace("postgres://", "postgresql+psycopg://", 1)
+elif DATABASE_URL.startswith("postgresql://"):
+    DATABASE_URL = DATABASE_URL.replace("postgresql://", "postgresql+psycopg://", 1)
+
+# FIX 2: URL me ?supa=... / ?pgbouncer=... jaisa kuch hai to usko hata do
+# psycopg ko ye samajh nahi aata, isliye invalid option bolta hai
+parsed = urlparse(DATABASE_URL)
+clean_url = urlunparse((parsed.scheme, parsed.netloc, parsed.path, "", "", ""))
+
+# Vercel serverless ke liye pool chhota rakha hai
 engine = create_engine(
-    DATABASE_URL,
+    clean_url,
     pool_pre_ping=True,
     pool_size=5,
     max_overflow=5,
-    pool_recycle=300
+    pool_recycle=300,
+    connect_args={"sslmode": "require"}
 )
 SessionLocal = sessionmaker(bind=engine, autoflush=False, autocommit=False)
 Base = declarative_base()
