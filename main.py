@@ -148,3 +148,13 @@ def apply_form(data: dict, session: Session = Depends(get_db)):
 @app.post("/attendance/face-scan")
 def face_scan(data: dict):
     return {"msg": "Face Scan - Baad me add hoga"}
+
+
+
+@app.get("/debug-path")
+def debug_path():
+    return {"msg": "Backend chal raha hai"}
+
+@app.get("/api/index/debug-path")
+def debug_path2():
+    return {"msg": "Backend chal raha hai - api/index se"}
